@@ -3,8 +3,13 @@ from dotenv import load_dotenv
 import google.generativeai as genai
 
 from scraper import fetch_jobs
-from sheets import get_google_sheet, get_system_prompt, get_processed_urls, append_job
-from llm_processor import validate_job, summarize_description, generate_message
+from sheets import get_google_sheet, get_settings, get_processed_urls, append_job
+from llm_processor import (
+    validate_job,
+    summarize_description,
+    format_description_plain,
+    generate_message,
+)
 
 # Load env variables for local testing
 load_dotenv()
@@ -22,12 +27,13 @@ def main():
     sheet = get_google_sheet()
     
     # Get settings and history from Sheets
-    system_prompt = get_system_prompt(sheet)
+    system_prompt, search_term = get_settings(sheet)
     processed_urls = get_processed_urls(sheet)
     print(f"Found {len(processed_urls)} previously processed jobs.")
+    print(f"Using search term: {search_term}")
     
     # 1. Scrape Jobs
-    jobs = fetch_jobs(search_term="assistant")
+    jobs = fetch_jobs(search_term=search_term)
     
     validated_count = 0
     
@@ -40,15 +46,17 @@ def main():
         
         # 2. Filter & Validate
         try:
-            is_valid = validate_job(job)
+            is_valid, reject_reason = validate_job(job)
             if not is_valid:
-                print(" -> Rejected: Does not meet EA/Remote/English criteria.")
+                print(f" -> Rejected: {reject_reason}")
                 continue
                 
             print(" -> Approved! Summarizing description...")
             
-            # 3. Summarize & Structure the description
-            job['Job Description'] = summarize_description(job)
+            # 3. Summarize & Structure the description (sheet styling applied in append_job)
+            summary = summarize_description(job)
+            job['description_summary'] = summary
+            job['Job Description'] = format_description_plain(summary)
             
             # 4. Generate Message
             print(" -> Generating outreach message...")

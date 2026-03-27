@@ -1,71 +1,200 @@
-# Executive Assistant Job Outreach Automation
+# RAY Job Outreach Automation - User Guide
 
-This automation pipeline proactively searches for Executive and Admin Assistant roles, uses AI to validate if they are remote and English-speaking, generates a personalized outreach message, and logs everything to a Google Sheet for the sales team.
+This project helps your team find and act on Executive/Admin Assistant opportunities faster. It fetches job posts, filters for fit using Gemini, summarizes job descriptions into a readable format, generates outreach text, and writes everything to Google Sheets.
 
-## How it works (The Architecture)
-1. **Scraping:** Fetches live job postings from the Remotive API (bypassing scraping blockers).
-2. **Filtering:** Uses Google Gemini (`gemini-2.5-flash`) to strictly evaluate remote capability, English requirement, and EA relevancy.
-3. **Generation:** Uses Google Gemini (`gemini-2.5-flash`) to write personalized outreach messages.
-4. **Integration:** Synchronizes seamlessly with a Google Sheet.
-5. **Automation:** Scheduled to run daily via GitHub Actions.
+## What the System Does
 
-## Google Sheet Setup
-Create a Google Sheet and create two tabs:
-1. **Tab 1: `Jobs`**
-   - Columns (A to F): `Job Posting URL` | `Job Title` | `Company Name` | `Location` | `Job Description` | `LLM-Generated Outreach Message`
-2. **Tab 2: `Settings`**
-   - Cell A1: `System Prompt`
-   - Cell B1: *(Paste your desired LLM prompt here. e.g., "You are an expert SDR writing to hiring managers. Write a 3-sentence outreach email proposing our fractional EA services. Be concise, polite, and persuasive. Use the job description context provided.")*
+1. Fetches jobs from the Remotive API.
+2. Validates whether each job is remote, English-speaking, and relevant to EA/Admin Assistant support.
+3. Summarizes each approved job description into a concise, structured format.
+4. Generates an outreach message for sales.
+5. Appends results to the `Jobs` tab in your Google Sheet.
 
-## Installation & Local Testing
+---
 
-1. **Clone the repository:**
+## 1) Install the Necessary Packages
+
+### Prerequisites
+- Python 3.10+ (3.12 recommended)
+- A Google Sheet you can edit
+- Gemini API key
+- Google service account JSON credentials
+
+### Installation Steps
+1. Clone the repository:
    ```bash
    git clone <repo-url>
    cd ray-ea-automation
    ```
-2. **Install necessary packages:**
+
+2. Create and activate a virtual environment (recommended):
+   ```bash
+   python -m venv env
+   ```
+   Windows (PowerShell):
+   ```bash
+   .\env\Scripts\Activate.ps1
+   ```
+   Windows (cmd):
+   ```bash
+   env\Scripts\activate.bat
+   ```
+   macOS/Linux:
+   ```bash
+   source env/bin/activate
+   ```
+
+3. Install dependencies:
    ```bash
    pip install -r requirements.txt
    ```
-3. **Set up Environment Variables:**
-   Rename `.env.example` to `.env`. Add your Gemini API key, Spreadsheet ID (found in the Google Sheet URL), and your Google Cloud Service Account JSON credentials.
-   *(Note: Share your Google Sheet with the email address inside your Google Service Account JSON file with "Editor" permissions).*
 
-4. **Run the script locally:**
+4. Create a local environment file:
    ```bash
-   python main.py
+   copy .env.example .env
    ```
+   Fill `.env` with:
+   - `GEMINI_API_KEY`
+   - `SPREADSHEET_ID`
+   - `GCP_SERVICE_ACCOUNT_JSON` (full service account JSON string)
 
-## GitHub (repository & Actions)
+5. Share your Google Sheet with the service account email (Editor access).
 
-1. **Initialize and push** (from the project folder, in Git Bash or a terminal that supports your path):
-   ```bash
-   git init
-   git add .
-   git commit -m "Initial commit: RAY EA job outreach automation"
-   ```
-   On GitHub: **New repository** → create an empty repo (no README). Then:
-   ```bash
-   git remote add origin https://github.com/YOUR_USERNAME/YOUR_REPO.git
-   git branch -M main
-   git push -u origin main
-   ```
+---
 
-2. **Repository secrets** (required for the daily workflow): **Settings → Secrets and variables → Actions → New repository secret** and add:
-   - `GEMINI_API_KEY` — from [Google AI Studio](https://aistudio.google.com/apikey)
-   - `SPREADSHEET_ID` — the ID in your Google Sheet URL (`https://docs.google.com/spreadsheets/d/SPREADSHEET_ID/edit`)
-   - `GCP_SERVICE_ACCOUNT_JSON` — paste the **entire** service account JSON as the secret value (one block is fine; GitHub stores it securely). The workflow passes it to `GCP_SERVICE_ACCOUNT_JSON` exactly like a local `.env`.
+## 2) How to Run the Script
 
-3. **Run once manually:** **Actions** → **Daily Job Scraper & Outreach Generator** → **Run workflow**. Scheduled runs use the same secrets at 08:00 UTC daily.
+From the project folder:
 
-4. **Default branch:** Ensure the default branch on GitHub is `main` (or edit `.github/workflows/schedule.yml` if you use another name).
+```bash
+python main.py
+```
 
-## Adjusting Parameters & Prompts
-* **Updating the LLM Prompt:** The founder does not need to touch the code. Simply open the Google Sheet, go to the Settings tab, and change the text in Cell B1. The Python script automatically reads this cell on its next run.
-* **Adjusting Search Filters:** Open `scraper.py` and modify the `search_term` parameter in `fetch_jobs(search_term="assistant")`.
+The script will:
+- read your settings and existing job URLs from Google Sheets,
+- pull new jobs,
+- validate and summarize them,
+- generate outreach messages,
+- append new rows to the `Jobs` tab.
 
-## Troubleshooting
-* **No new jobs added?** The script checks the Google Sheet for URLs to prevent duplicates. If no new jobs match the API, none will be added.
-* **Google Sheets Auth Error:** Ensure the Google Sheet is shared with the client email found in your GCP JSON credentials file.
-* **Changes in Website Layouts:** Because this script uses the official Remotive API rather than scraping raw HTML from job boards, it is highly resilient to website layout changes.
+---
+
+## 3) How to Adjust Search Filters and Update the LLM Prompt
+
+### A) Adjust search filters (in code)
+Open `scraper.py` and update the search term in `fetch_jobs(search_term="assistant")`.
+
+Examples:
+- `"executive assistant"`
+- `"administrative assistant"`
+- `"virtual assistant"`
+
+If you need stricter filtering logic, update instructions in `llm_processor.py` inside `validate_job()`.
+
+### B) Update the outreach prompt (no code needed)
+Open your Google Sheet:
+1. Go to the `Settings` tab.
+2. Use this key/value layout:
+   - `A1`: `System Prompt`
+   - `B1`: your prompt text
+   - `A2`: `Search Term`
+   - `B2`: your editable search term (example: `executive assistant`)
+3. Save. The next run automatically uses both values.
+
+Tip: Keep prompts clear and outcome-focused (tone, length, CTA, personalization rules).
+
+---
+
+## 4) Troubleshooting Common Issues
+
+### Problem: `JSONDecodeError` for `GCP_SERVICE_ACCOUNT_JSON`
+Cause:
+- The JSON in `.env` is malformed, truncated, or badly quoted.
+
+Fix:
+- Ensure the JSON is complete and valid.
+- Ensure keys/strings use double quotes.
+- Keep it as one valid JSON string in `.env`.
+
+### Problem: Google Sheets authentication/permission errors
+Cause:
+- Service account is not shared on the sheet or wrong sheet ID.
+
+Fix:
+- Share the sheet with the service account email from your JSON file.
+- Verify `SPREADSHEET_ID` in `.env`.
+
+### Problem: No new jobs added
+Cause:
+- Search term returned no new relevant jobs.
+- URLs already exist (duplicate prevention).
+- Jobs were rejected by validation criteria.
+
+Fix:
+- Broaden search terms.
+- Review console output to see where jobs are rejected.
+- Confirm the `Jobs` sheet contains only truly processed rows.
+
+### Problem: Gemini errors (auth/quota/rate limits)
+Fix:
+- Confirm `GEMINI_API_KEY` is valid.
+- Check Gemini quota/billing status.
+- Retry later if transient API failures occur.
+
+### Problem: Changes in website layouts
+Good news:
+- This project uses the Remotive API, not fragile page scraping, so layout changes usually do not break it.
+
+If Remotive API fields change:
+- Update field mapping in `scraper.py`.
+
+---
+
+## 5) How Sales Reps Should Use the Google Sheet
+
+### Expected tabs and columns
+- `Jobs` tab columns:
+  - A: Job Posting URL
+  - B: Job Title
+  - C: Company Name
+  - D: Location
+  - E: Structured Job Description Summary
+  - F: LLM-Generated Outreach Message
+- `Settings` tab:
+  - `A1`: `System Prompt`
+  - `B1`: current outreach prompt
+  - `A2`: `Search Term`
+  - `B2`: current editable search term used by the scraper
+
+### Daily workflow for sales reps
+1. Open `Jobs` and sort by newest rows.
+2. Read column `E` to quickly understand role fit.
+3. Use column `F` as a starting outreach draft and personalize it.
+4. Open the link in column `A` and apply or contact the hiring team.
+5. Track progress directly in the sheet.
+
+Recommended extra tracking columns:
+- `Status` (New, Reviewed, Applied, Replied, Interviewing, Closed)
+- `Owner`
+- `Date Applied`
+- `Notes`
+
+### Practical usage tips
+- If outreach feels off-brand, update `Settings!B1`.
+- If too many irrelevant jobs appear, tighten search/validation.
+- If too few jobs appear, broaden search terms.
+
+---
+
+## Optional: GitHub Automation
+
+The workflow file is at `.github/workflows/schedule.yml`.
+
+Required GitHub repository secrets:
+- `GEMINI_API_KEY`
+- `SPREADSHEET_ID`
+- `GCP_SERVICE_ACCOUNT_JSON`
+
+The workflow supports both:
+- scheduled daily runs, and
+- manual runs from the Actions tab.
