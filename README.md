@@ -81,15 +81,14 @@ The script will:
 
 ## 3) How to Adjust Search Filters and Update the LLM Prompt
 
-### A) Adjust search filters (in code)
-Open `scraper.py` and update the search term in `fetch_jobs(search_term="assistant")`.
+### A) Adjust search term (no code needed)
+Open your Google Sheet `Settings` tab and edit:
+- `A2`: `Search Term`
+- `B2`: your desired term (for example: `executive assistant`, `administrative assistant`, `virtual assistant`)
 
-Examples:
-- `"executive assistant"`
-- `"administrative assistant"`
-- `"virtual assistant"`
+The script reads `Settings!B2` on each run and uses it directly for job search.
 
-If you need stricter filtering logic, update instructions in `llm_processor.py` inside `validate_job()`.
+If you need stricter eligibility criteria beyond search terms, update instructions in `llm_processor.py` inside `validate_job()`.
 
 ### B) Update the outreach prompt (no code needed)
 Open your Google Sheet:
@@ -171,13 +170,6 @@ If Remotive API fields change:
 2. Read column `E` to quickly understand role fit.
 3. Use column `F` as a starting outreach draft and personalize it.
 4. Open the link in column `A` and apply or contact the hiring team.
-5. Track progress directly in the sheet.
-
-Recommended extra tracking columns:
-- `Status` (New, Reviewed, Applied, Replied, Interviewing, Closed)
-- `Owner`
-- `Date Applied`
-- `Notes`
 
 ### Practical usage tips
 - If outreach feels off-brand, update `Settings!B1`.
@@ -186,15 +178,33 @@ Recommended extra tracking columns:
 
 ---
 
-## Optional: GitHub Automation
+## GitHub Automation (Configured)
 
-The workflow file is at `.github/workflows/schedule.yml`.
+Automation is already set up in `.github/workflows/schedule.yml`.
 
-Required GitHub repository secrets:
+### Current schedule
+- Runs **daily at 08:00 UTC** using cron: `0 8 * * *`
+- Also supports **manual run** via `workflow_dispatch`
+
+### Required repository secrets
 - `GEMINI_API_KEY`
 - `SPREADSHEET_ID`
 - `GCP_SERVICE_ACCOUNT_JSON`
 
-The workflow supports both:
-- scheduled daily runs, and
-- manual runs from the Actions tab.
+### How to use it
+1. Open your GitHub repository.
+2. Go to **Actions**.
+3. Select **Daily Job Scraper & Outreach Generator**.
+4. Click **Run workflow** to trigger it immediately (useful for testing prompt/search updates).
+5. Open the latest run to view logs and confirm rows were added to the `Jobs` sheet.
+
+### How to change the schedule
+Edit `.github/workflows/schedule.yml` and update the cron expression under:
+
+```yaml
+on:
+  schedule:
+    - cron: '0 8 * * *'
+```
+
+Commit and push the change. The new schedule applies automatically.
