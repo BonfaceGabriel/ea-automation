@@ -1,5 +1,112 @@
 import json
+import os
+import re
+import time
+
 import google.generativeai as genai
+
+
+MODEL_NAME = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
+DEFAULT_MIN_INTERVAL_SECONDS = 13.0  # Safe default for 5 req/min free tier.
+DEFAULT_MAX_RETRIES = 6
+
+_last_request_ts = 0.0
+
+
+def _env_float(name, default):
+    raw = os.environ.get(name)
+    if raw is None:
+        return default
+    try:
+        return float(raw)
+    except ValueError:
+        return default
+
+
+def _env_int(name, default):
+    raw = os.environ.get(name)
+    if raw is None:
+        return default
+    try:
+        return int(raw)
+    except ValueError:
+        return default
+
+
+MIN_INTERVAL_SECONDS = max(
+    0.0, _env_float("GEMINI_MIN_INTERVAL_SECONDS", DEFAULT_MIN_INTERVAL_SECONDS)
+)
+MAX_RETRIES = max(1, _env_int("GEMINI_MAX_RETRIES", DEFAULT_MAX_RETRIES))
+
+
+def _short_error(message, limit=260):
+    text = re.sub(r"\s+", " ", str(message or "")).strip()
+    if len(text) <= limit:
+        return text
+    return text[:limit] + "..."
+
+
+def _is_rate_limited_error(message):
+    msg = str(message).lower()
+    return (
+        "429" in msg
+        or "quota exceeded" in msg
+        or "rate limit" in msg
+        or "retry in" in msg
+    )
+
+
+def _extract_retry_delay_seconds(message):
+    text = str(message or "")
+    m = re.search(r"Please retry in\s+([0-9]*\.?[0-9]+)s", text, flags=re.IGNORECASE)
+    if m:
+        return max(1.0, float(m.group(1)) + 1.0)
+
+    m = re.search(r"retry_delay\s*\{\s*seconds:\s*(\d+)", text, flags=re.IGNORECASE)
+    if m:
+        return max(1.0, float(m.group(1)) + 1.0)
+    return None
+
+
+def _sleep_for_min_interval():
+    global _last_request_ts
+    if MIN_INTERVAL_SECONDS <= 0:
+        return
+    elapsed = time.monotonic() - _last_request_ts
+    wait_for = MIN_INTERVAL_SECONDS - elapsed
+    if wait_for > 0:
+        time.sleep(wait_for)
+
+
+def _generate_content_with_retry(model, prompt, task_name):
+    global _last_request_ts
+    last_exc = None
+    for attempt in range(1, MAX_RETRIES + 1):
+        _sleep_for_min_interval()
+        try:
+            response = model.generate_content(prompt)
+            _last_request_ts = time.monotonic()
+            return response
+        except Exception as exc:
+            _last_request_ts = time.monotonic()
+            last_exc = exc
+            if not _is_rate_limited_error(exc):
+                raise
+
+            if attempt >= MAX_RETRIES:
+                break
+
+            delay = _extract_retry_delay_seconds(exc)
+            if delay is None:
+                delay = max(MIN_INTERVAL_SECONDS, 15.0)
+            print(
+                f"{task_name}: Gemini rate limit hit; retrying in {delay:.1f}s "
+                f"(attempt {attempt}/{MAX_RETRIES})"
+            )
+            time.sleep(delay)
+
+    raise RuntimeError(f"{task_name} failed after retries: {_short_error(last_exc)}")
+
 
 def _fallback_rejection_reason(result):
     """Build a short reason from booleans if the model did not supply one."""
@@ -21,7 +128,7 @@ def validate_job(job_data):
     Returns (is_valid: bool, reason: str). reason is empty when valid; otherwise explains rejection.
     """
     model = genai.GenerativeModel(
-        'gemini-2.5-flash',
+        MODEL_NAME,
         generation_config={"response_mime_type": "application/json"},
     )
 
@@ -43,7 +150,7 @@ def validate_job(job_data):
     """
 
     try:
-        response = model.generate_content(prompt)
+        response = _generate_content_with_retry(model, prompt, "Validation")
         result = json.loads(response.text)
         is_remote = bool(result.get("is_remote"))
         requires_english = bool(result.get("requires_english"))
@@ -56,7 +163,7 @@ def validate_job(job_data):
             reason = _fallback_rejection_reason(result)
         return False, reason
     except Exception as e:
-        err = f"Validation parsing error: {e}"
+        err = f"Validation error: {_short_error(e)}"
         print(err)
         return False, err
 
@@ -68,7 +175,7 @@ def summarize_description(job_data):
     Returns a dict with role_overview, key_responsibilities, requirements, compensation.
     """
     model = genai.GenerativeModel(
-        'gemini-2.5-flash',
+        MODEL_NAME,
         generation_config={"response_mime_type": "application/json"}
     )
 
@@ -92,7 +199,7 @@ def summarize_description(job_data):
     """
 
     try:
-        response = model.generate_content(prompt)
+        response = _generate_content_with_retry(model, prompt, "Summarization")
         data = json.loads(response.text)
         return {
             "role_overview": (data.get("role_overview") or "").strip(),
@@ -101,7 +208,7 @@ def summarize_description(job_data):
             "compensation": data.get("compensation"),
         }
     except Exception as e:
-        print(f"Summarize JSON error: {e}")
+        print(f"Summarize error: {_short_error(e)}")
         return {
             "role_overview": (job_data.get("Job Description") or "")[:800],
             "key_responsibilities": [],
@@ -133,7 +240,7 @@ def generate_message(job_data, system_prompt):
     """Generates the outreach message based on the founder's prompt."""
     
     model = genai.GenerativeModel(
-        'gemini-2.5-flash',
+        MODEL_NAME,
         system_instruction=system_prompt
     )
     
@@ -143,5 +250,18 @@ def generate_message(job_data, system_prompt):
     Job Description: {job_data['Job Description']}
     """
     
-    response = model.generate_content(prompt)
-    return response.text.strip()
+    try:
+        response = _generate_content_with_retry(model, prompt, "Outreach generation")
+        return response.text.strip()
+    except Exception as e:
+        print(f"Outreach generation error: {_short_error(e)}")
+        company = job_data.get("Company Name", "the company")
+        role = job_data.get("Job Title", "the role")
+        return (
+            f"Hi {company} team,\n\n"
+            f"I came across your {role} opening and would love to support your hiring needs. "
+            "I can help with efficient sourcing, outreach, and candidate coordination for remote EA/Admin roles.\n\n"
+            "If helpful, I can share a short plan tailored to this role.\n\n"
+            "Best,\n"
+            "RAY"
+        )

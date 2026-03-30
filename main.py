@@ -31,9 +31,12 @@ def main():
     processed_urls = get_processed_urls(sheet)
     print(f"Found {len(processed_urls)} previously processed jobs.")
     print(f"Using search term: {search_term}")
+    print("Using fixed location: Remote")
     
     # 1. Scrape Jobs
     jobs = fetch_jobs(search_term=search_term)
+    if not jobs:
+        print("No jobs fetched from provider for this run.")
     
     validated_count = 0
     

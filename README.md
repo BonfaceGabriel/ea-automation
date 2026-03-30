@@ -1,10 +1,10 @@
 # RAY Job Outreach Automation - User Guide
 
-This project helps your team find and act on Executive/Admin Assistant opportunities faster. It fetches job posts, filters for fit using Gemini, summarizes job descriptions into a readable format, generates outreach text, and writes everything to Google Sheets.
+This project helps your team find and act on Executive/Admin Assistant opportunities faster. It fetches job posts from multiple boards via API, filters for fit using Gemini, summarizes job descriptions into a readable format, generates outreach text, and writes everything to Google Sheets.
 
 ## What the System Does
 
-1. Fetches jobs from the Remotive API.
+1. Fetches jobs via API (SerpApi provider, `google_jobs` engine) across multiple boards.
 2. Validates whether each job is remote, English-speaking, and relevant to EA/Admin Assistant support.
 3. Summarizes each approved job description into a concise, structured format.
 4. Generates an outreach message for sales.
@@ -18,6 +18,7 @@ This project helps your team find and act on Executive/Admin Assistant opportuni
 - Python 3.10+ (3.12 recommended)
 - A Google Sheet you can edit
 - Gemini API key
+- SerpApi key (for Indeed API access)
 - Google service account JSON credentials
 
 ### Installation Steps
@@ -56,6 +57,13 @@ This project helps your team find and act on Executive/Admin Assistant opportuni
    Fill `.env` with:
    - `GEMINI_API_KEY`
    - `SPREADSHEET_ID`
+   - Optional: `GEMINI_MIN_INTERVAL_SECONDS` (default in code: `13`)
+   - Optional: `GEMINI_MAX_RETRIES` (default in code: `6`)
+   - `SERPAPI_API_KEY`
+   - Optional: `INDEED_API_PROVIDER` (default: `serpapi`)
+   - Optional: `SERPAPI_ENGINE` (default: `google_jobs`)
+   - Optional: `JOB_SOURCE_FILTERS` (comma-separated source names like `greenhouse,lever,workable`)
+   - Optional: `INDEED_MAX_RESULTS` (default: `25`)
    - `GCP_SERVICE_ACCOUNT_JSON` (full service account JSON string)
 
 5. Share your Google Sheet with the service account email (Editor access).
@@ -86,7 +94,9 @@ Open your Google Sheet `Settings` tab and edit:
 - `A2`: `Search Term`
 - `B2`: your desired term (for example: `executive assistant`, `administrative assistant`, `virtual assistant`)
 
-The script reads `Settings!B2` on each run and uses it directly for job search.
+The script reads `Settings!B2` on each run and uses it in the jobs API query.
+Location is fixed to `Remote` by default in code.
+If you want to narrow to specific boards, set `JOB_SOURCE_FILTERS` in `.env`.
 
 If you need stricter eligibility criteria beyond search terms, update instructions in `llm_processor.py` inside `validate_job()`.
 
@@ -98,7 +108,7 @@ Open your Google Sheet:
    - `B1`: your prompt text
    - `A2`: `Search Term`
    - `B2`: your editable search term (example: `executive assistant`)
-3. Save. The next run automatically uses both values.
+3. Save. The next run automatically uses these values.
 
 Tip: Keep prompts clear and outcome-focused (tone, length, CTA, personalization rules).
 
@@ -138,14 +148,28 @@ Fix:
 Fix:
 - Confirm `GEMINI_API_KEY` is valid.
 - Check Gemini quota/billing status.
-- Retry later if transient API failures occur.
+- Keep `GEMINI_MIN_INTERVAL_SECONDS=13` (or higher on free tier) to avoid request bursts.
+- Increase `GEMINI_MAX_RETRIES` if you want the script to wait longer and continue after 429s.
 
-### Problem: Changes in website layouts
-Good news:
-- This project uses the Remotive API, not fragile page scraping, so layout changes usually do not break it.
+### Problem: Jobs API returns too few jobs
+Cause:
+- API key issues, quota limits, or temporary provider-side throttling.
 
-If Remotive API fields change:
-- Update field mapping in `scraper.py`.
+Fix:
+- Confirm `SERPAPI_API_KEY` is valid in `.env` (or GitHub secret).
+- Check SerpApi account quota/usage.
+- Lower `INDEED_MAX_RESULTS` in `.env` to reduce API volume.
+- Remove or relax `JOB_SOURCE_FILTERS` if you set it too strictly.
+- Search is already locked to `Remote`; tune only search term and result count.
+
+### Problem: `Unsupported indeed search engine`
+Cause:
+- Your SerpApi account/path does not support `engine=indeed`.
+
+Fix:
+- Set `SERPAPI_ENGINE=google_jobs` in `.env`.
+- The automation will use Google Jobs API results directly.
+- If `SERPAPI_ENGINE=indeed` is set accidentally, the script auto-falls back to `google_jobs`.
 
 ---
 
@@ -188,6 +212,7 @@ Automation is already set up in `.github/workflows/schedule.yml`.
 
 ### Required repository secrets
 - `GEMINI_API_KEY`
+- `SERPAPI_API_KEY`
 - `SPREADSHEET_ID`
 - `GCP_SERVICE_ACCOUNT_JSON`
 
