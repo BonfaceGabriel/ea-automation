@@ -33,4 +33,10 @@ jobs:
           SERPAPI_API_KEY: ${{ secrets.SERPAPI_API_KEY }}
           SPREADSHEET_ID: ${{ secrets.SPREADSHEET_ID }}
           GCP_SERVICE_ACCOUNT_JSON: ${{ secrets.GCP_SERVICE_ACCOUNT_JSON }}
+          SERPAPI_ENGINE: google_jobs
+          GOOGLE_JOBS_LOCATION: ""
+          JOB_SOURCE_FILTERS: ""
+          INDEED_MAX_RESULTS: "25"
+          GEMINI_MIN_INTERVAL_SECONDS: "13"
+          GEMINI_MAX_RETRIES: "6"
         run: python main.py

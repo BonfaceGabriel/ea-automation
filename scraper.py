@@ -10,6 +10,7 @@ DEFAULT_MAX_RESULTS = 25
 DESCRIPTION_CHAR_LIMIT = 3000
 PAGE_SIZE = 10
 FIXED_LOCATION = "Remote"
+DEFAULT_GOOGLE_JOBS_LOCATION = ""
 SERPAPI_ENDPOINT = "https://serpapi.com/search.json"
 DEFAULT_SERPAPI_ENGINE = "google_jobs"
 MAX_HTTP_RETRIES = 3
@@ -37,6 +38,15 @@ def _extract_provider_error_message(response):
         pass
     raw = (response.text or "").strip()
     return raw[:300] if raw else ""
+
+
+def _is_no_results_error(message):
+    text = str(message or "").lower()
+    return (
+        "hasn't returned any results for this query" in text
+        or "has not returned any results for this query" in text
+        or "no results for this query" in text
+    )
 
 
 def _request_json_with_retries(session, url, params):
@@ -74,7 +84,11 @@ def _request_json_with_retries(session, url, params):
                 except ValueError as exc:
                     raise JobSourceError(f"Provider returned non-JSON response: {exc}") from exc
                 if isinstance(payload, dict) and payload.get("error"):
-                    raise JobSourceError(f"Provider error: {payload.get('error')}")
+                    err_text = str(payload.get("error"))
+                    if _is_no_results_error(err_text):
+                        # Treat this as an empty result set so callers can try fallback queries.
+                        return {"jobs_results": []}
+                    raise JobSourceError(f"Provider error: {err_text}")
                 return payload
 
         if attempt < MAX_HTTP_RETRIES:
@@ -202,6 +216,23 @@ def _extract_next_page_token(payload):
     return None
 
 
+def _build_google_jobs_query_variants(search_term):
+    """Try multiple query shapes because provider responses can vary by environment/time."""
+    variants = []
+    primary = f"{search_term} {FIXED_LOCATION}".strip()
+    variants.append(primary)
+    variants.append(f"{search_term} remote jobs".strip())
+    variants.append(search_term.strip())
+    deduped = []
+    seen = set()
+    for item in variants:
+        key = item.lower()
+        if item and key not in seen:
+            seen.add(key)
+            deduped.append(item)
+    return deduped
+
+
 def _fetch_jobs_serpapi(search_term, max_results):
     api_key = (os.environ.get("SERPAPI_API_KEY") or "").strip()
     if not api_key:
@@ -221,84 +252,110 @@ def _fetch_jobs_serpapi(search_term, max_results):
     source_filters = _get_source_filter_set()
     if source_filters:
         print(f"Applying source filter: {', '.join(sorted(source_filters))}")
-    next_page_token = None
-    page_index = 0
-    max_pages = max(1, ((max_results + PAGE_SIZE - 1) // PAGE_SIZE) + 2)
+    google_jobs_location = (
+        os.environ.get("GOOGLE_JOBS_LOCATION", DEFAULT_GOOGLE_JOBS_LOCATION).strip()
+        or DEFAULT_GOOGLE_JOBS_LOCATION
+    )
+    query_variants = (
+        [search_term]
+        if serpapi_engine == "indeed"
+        else _build_google_jobs_query_variants(search_term)
+    )
 
-    while page_index < max_pages and len(all_jobs) < max_results:
-        while True:
-            if serpapi_engine == "indeed":
-                params = {
-                    "engine": "indeed",
-                    "q": search_term,
-                    "l": FIXED_LOCATION,
-                    "sort": "date",
-                    "start": page_index * PAGE_SIZE,
-                    "api_key": api_key,
-                }
-            else:
-                params = {
-                    "engine": "google_jobs",
-                    "q": f"{search_term} {FIXED_LOCATION}",
-                    "hl": "en",
-                    "gl": "us",
-                    "api_key": api_key,
-                }
-                if next_page_token:
-                    params["next_page_token"] = next_page_token
-            try:
-                payload = _request_json_with_retries(session, SERPAPI_ENDPOINT, params)
-                break
-            except JobSourceError as exc:
-                if (
-                    serpapi_engine == "indeed"
-                    and "Unsupported `indeed` search engine" in str(exc)
-                    and not fallback_used
-                ):
-                    print(
-                        "SerpApi does not support engine=indeed on this account; "
-                        "falling back to engine=google_jobs."
-                    )
-                    serpapi_engine = "google_jobs"
-                    fallback_used = True
-                    next_page_token = None
-                    page_index = 0
-                    continue
-                raise
-
-        # jobs_results is returned by jobs engines; organic_results is a soft fallback.
-        jobs_results = payload.get("jobs_results") or payload.get("organic_results") or []
-        if not isinstance(jobs_results, list) or not jobs_results:
+    for query_index, query_term in enumerate(query_variants, start=1):
+        if len(all_jobs) >= max_results:
             break
+        if serpapi_engine == "google_jobs":
+            print(
+                f"Using query variant {query_index}/{len(query_variants)}: '{query_term}' "
+                f"(location hint: {google_jobs_location})"
+            )
 
-        page_added = 0
-        for raw_job in jobs_results:
-            if not isinstance(raw_job, dict):
-                continue
-            job = _normalize_serpapi_job(raw_job)
-            if not job:
-                continue
-            if not _matches_source_filter(raw_job, job["Job Posting URL"], source_filters):
-                continue
-            if job["Job Posting URL"] in seen_urls:
-                continue
-            seen_urls.add(job["Job Posting URL"])
-            all_jobs.append(job)
-            page_added += 1
+        next_page_token = None
+        page_index = 0
+        max_pages = max(1, ((max_results + PAGE_SIZE - 1) // PAGE_SIZE) + 2)
+
+        while page_index < max_pages and len(all_jobs) < max_results:
+            while True:
+                if serpapi_engine == "indeed":
+                    params = {
+                        "engine": "indeed",
+                        "q": search_term,
+                        "l": FIXED_LOCATION,
+                        "sort": "date",
+                        "start": page_index * PAGE_SIZE,
+                        "api_key": api_key,
+                    }
+                else:
+                    params = {
+                        "engine": "google_jobs",
+                        "q": query_term,
+                        "hl": "en",
+                        "gl": "us",
+                        "api_key": api_key,
+                    }
+                    if google_jobs_location:
+                        params["location"] = google_jobs_location
+                    if next_page_token:
+                        params["next_page_token"] = next_page_token
+                try:
+                    payload = _request_json_with_retries(session, SERPAPI_ENDPOINT, params)
+                    break
+                except JobSourceError as exc:
+                    if (
+                        serpapi_engine == "indeed"
+                        and "Unsupported `indeed` search engine" in str(exc)
+                        and not fallback_used
+                    ):
+                        print(
+                            "SerpApi does not support engine=indeed on this account; "
+                            "falling back to engine=google_jobs."
+                        )
+                        serpapi_engine = "google_jobs"
+                        fallback_used = True
+                        query_variants = _build_google_jobs_query_variants(search_term)
+                        query_term = query_variants[0]
+                        next_page_token = None
+                        page_index = 0
+                        continue
+                    if serpapi_engine == "google_jobs" and _is_no_results_error(exc):
+                        payload = {"jobs_results": []}
+                        break
+                    raise
+
+            # jobs_results is returned by jobs engines; organic_results is a soft fallback.
+            jobs_results = payload.get("jobs_results") or payload.get("organic_results") or []
+            if not isinstance(jobs_results, list) or not jobs_results:
+                break
+
+            page_added = 0
+            for raw_job in jobs_results:
+                if not isinstance(raw_job, dict):
+                    continue
+                job = _normalize_serpapi_job(raw_job)
+                if not job:
+                    continue
+                if not _matches_source_filter(raw_job, job["Job Posting URL"], source_filters):
+                    continue
+                if job["Job Posting URL"] in seen_urls:
+                    continue
+                seen_urls.add(job["Job Posting URL"])
+                all_jobs.append(job)
+                page_added += 1
+                if len(all_jobs) >= max_results:
+                    break
+
+            if page_added == 0:
+                break
             if len(all_jobs) >= max_results:
                 break
 
-        if page_added == 0:
-            break
-        if len(all_jobs) >= max_results:
-            break
+            if serpapi_engine == "google_jobs":
+                next_page_token = _extract_next_page_token(payload)
+                if not next_page_token:
+                    break
 
-        if serpapi_engine == "google_jobs":
-            next_page_token = _extract_next_page_token(payload)
-            if not next_page_token:
-                break
-
-        page_index += 1
+            page_index += 1
 
     return all_jobs
 
@@ -315,10 +372,6 @@ def fetch_jobs(search_term="assistant"):
         max_results = DEFAULT_MAX_RESULTS
 
     print(f"Fetching jobs from API: term='{search_term}', location='{FIXED_LOCATION}'")
-
-    provider = (os.environ.get("INDEED_API_PROVIDER") or "serpapi").strip().lower()
-    if provider != "serpapi":
-        print(f"Unsupported INDEED_API_PROVIDER='{provider}', defaulting to 'serpapi'.")
 
     try:
         jobs = _fetch_jobs_serpapi(search_term=search_term, max_results=max_results)

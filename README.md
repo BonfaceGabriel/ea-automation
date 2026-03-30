@@ -60,9 +60,9 @@ This project helps your team find and act on Executive/Admin Assistant opportuni
    - Optional: `GEMINI_MIN_INTERVAL_SECONDS` (default in code: `13`)
    - Optional: `GEMINI_MAX_RETRIES` (default in code: `6`)
    - `SERPAPI_API_KEY`
-   - Optional: `INDEED_API_PROVIDER` (default: `serpapi`)
    - Optional: `SERPAPI_ENGINE` (default: `google_jobs`)
    - Optional: `JOB_SOURCE_FILTERS` (comma-separated source names like `greenhouse,lever,workable`)
+   - Optional: `GOOGLE_JOBS_LOCATION` (default: blank; do not constrain geo)
    - Optional: `INDEED_MAX_RESULTS` (default: `25`)
    - `GCP_SERVICE_ACCOUNT_JSON` (full service account JSON string)
 
@@ -154,12 +154,14 @@ Fix:
 ### Problem: Jobs API returns too few jobs
 Cause:
 - API key issues, quota limits, or temporary provider-side throttling.
+- Search result variability between environments (cloud runner vs local) for the same query.
 
 Fix:
 - Confirm `SERPAPI_API_KEY` is valid in `.env` (or GitHub secret).
 - Check SerpApi account quota/usage.
 - Lower `INDEED_MAX_RESULTS` in `.env` to reduce API volume.
 - Remove or relax `JOB_SOURCE_FILTERS` if you set it too strictly.
+- Keep `GOOGLE_JOBS_LOCATION` blank to avoid constraining geography; set it only if you want location-bounded results.
 - Search is already locked to `Remote`; tune only search term and result count.
 
 ### Problem: `Unsupported indeed search engine`

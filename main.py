@@ -39,10 +39,14 @@ def main():
         print("No jobs fetched from provider for this run.")
     
     validated_count = 0
+    duplicate_count = 0
+    rejected_count = 0
+    error_count = 0
     
     for job in jobs:
         # Prevent processing duplicates
         if job['Job Posting URL'] in processed_urls:
+            duplicate_count += 1
             continue
             
         print(f"\nEvaluating: {job['Job Title']} at {job['Company Name']}")
@@ -52,6 +56,7 @@ def main():
             is_valid, reject_reason = validate_job(job)
             if not is_valid:
                 print(f" -> Rejected: {reject_reason}")
+                rejected_count += 1
                 continue
                 
             print(" -> Approved! Summarizing description...")
@@ -72,8 +77,12 @@ def main():
             
         except Exception as e:
             print(f"Error processing job {job['Job Title']}: {e}")
-            
-    print(f"\nAutomation complete. {validated_count} new jobs added.")
+            error_count += 1
+
+    print(
+        f"\nAutomation complete. {validated_count} new jobs added. "
+        f"(duplicates skipped: {duplicate_count}, rejected: {rejected_count}, errors: {error_count})"
+    )
 
 if __name__ == "__main__":
     main()
